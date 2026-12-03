@@ -230,18 +230,96 @@ OAD._initParentPicker = function () {
   });
 };
 
-OAD._threadForm = function (t) {
-  var repeatBlock = '';
-  if (t && (t.thread_kind === 'habit' || t.thread_kind === 'cadence')) {
-    if (OAD.Repeat && OAD.Repeat.ensure) OAD.Repeat.ensure(t);
-    repeatBlock = OAD._repeatFieldsHtml('f', t.repeat, t.next_due);
+// A habit or cadence is still this thread. Kind is chosen here so an inbox reminder can
+// become a monthly cadence without a second object. The schedule stays hidden for a plain thread.
+OAD._onThreadKindChange = function () {
+  var kindEl = document.getElementById('f-kind');
+  var kind = kindEl ? kindEl.value : '';
+  var schedule = document.getElementById('f-schedule');
+  var habit = document.getElementById('f-habit-fields');
+  var cadence = document.getElementById('f-cadence-fields');
+  var showSchedule = kind === 'habit' || kind === 'cadence';
+  if (schedule) schedule.classList.toggle('hidden', !showSchedule);
+  if (habit) habit.classList.toggle('hidden', kind !== 'habit');
+  if (cadence) cadence.classList.toggle('hidden', kind !== 'cadence');
+  var weekdays = document.getElementById('f-weekdays');
+  if (weekdays) weekdays.classList.toggle('hidden', showSchedule);
+  if (OAD.Schedule && OAD.Schedule.onWeekdayToggle) OAD.Schedule.onWeekdayToggle();
+  var opened = OAD.Repeat && OAD.Repeat._opened && OAD.Repeat._opened.f;
+  var untouched = !!(opened && OAD.Repeat.parse && OAD.Repeat.readFields &&
+    JSON.stringify(OAD.Repeat.parse(OAD.Repeat.readFields('f'))) === JSON.stringify(OAD.Repeat.parse(opened)));
+  if (showSchedule && !OAD._threadFormHadRepeat && untouched) OAD._seedKindSchedule(kind);
+  if (OAD.Repeat && OAD.Repeat.syncFields) OAD.Repeat.syncFields('f');
+};
+
+OAD._seedKindSchedule = function (kind) {
+  var every = document.getElementById('f-every');
+  var unit = document.getElementById('f-unit');
+  var month = document.getElementById('f-month-day');
+  if (every) every.value = '1';
+  if (kind === 'cadence') {
+    if (unit) unit.value = 'month';
+    if (month) month.value = '1';
+  } else if (kind === 'habit') {
+    if (unit) unit.value = 'day';
   }
+};
+
+OAD._initThreadSchedule = function (thread) {
+  OAD._threadFormHadRepeat = !!(thread && thread.repeat && OAD.Repeat && OAD.Repeat.parse(thread.repeat));
+  if (document.getElementById('f-every') && OAD.Repeat && OAD.Repeat.remember) {
+    OAD.Repeat.syncFields('f', false);
+    OAD.Repeat.remember('f');
+  }
+};
+
+OAD._threadForm = function (t) {
+  t = t || {};
+  var kind = (t.thread_kind === 'habit' || t.thread_kind === 'cadence') ? t.thread_kind : '';
+  var time = t.time_of_day || 'morning';
+  var repeatBlock = OAD._repeatFieldsHtml('f', t.repeat, t.next_due);
   return `
     <div class="field">
       <label>Title</label>
       <input id="f-title" type="text" value="${OAD.esc(t.title)}" placeholder="What is this thread about?">
     </div>
-    ${repeatBlock}
+    <div class="field">
+      <label>Kind</label>
+      <select id="f-kind" onchange="OAD._onThreadKindChange()">
+        <option value=""${kind === '' ? ' selected' : ''}>Thread</option>
+        <option value="habit"${kind === 'habit' ? ' selected' : ''}>Habit</option>
+        <option value="cadence"${kind === 'cadence' ? ' selected' : ''}>Cadence</option>
+      </select>
+      <div class="text-muted text-sm">A habit is a check-in. A cadence repeats on a date. This thread keeps its history.</div>
+    </div>
+    ${(OAD.Schedule && OAD.Schedule.weekdayFieldsHtml) ? OAD.Schedule.weekdayFieldsHtml(t) : ''}
+    <div id="f-schedule" class="${kind ? '' : 'hidden'}">
+      <div id="f-habit-fields" class="${kind === 'habit' ? '' : 'hidden'}">
+        <div class="field">
+          <label>Time of day</label>
+          <select id="f-habit-time">
+            <option value="morning"${time === 'morning' ? ' selected' : ''}>Morning</option>
+            <option value="evening"${time === 'evening' ? ' selected' : ''}>Evening</option>
+            <option value="flexible"${time === 'flexible' ? ' selected' : ''}>Flexible</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Why</label>
+          <textarea id="f-habit-why" placeholder="Why this matters">${OAD.esc(t.why || '')}</textarea>
+        </div>
+      </div>
+      <div id="f-cadence-fields" class="${kind === 'cadence' ? '' : 'hidden'}">
+        <div class="field">
+          <label>Last completed</label>
+          <input id="f-cadence-last" type="date" value="${OAD.esc(t.last_completed || '')}">
+        </div>
+        <div class="field">
+          <label>Consequences if missed</label>
+          <input id="f-cadence-consequences" type="text" value="${OAD.esc(t.consequences || '')}" placeholder="What breaks if this is skipped?">
+        </div>
+      </div>
+      ${repeatBlock}
+    </div>
     ${OAD._parentFieldsHtml(t)}
     <div class="field-row">
       <div class="field">
@@ -362,12 +440,13 @@ OAD._threadForm = function (t) {
     <div class="field">
       <label>Day impact <span class="text-muted" style="font-weight:400;text-transform:none;letter-spacing:0">(optional)</span></label>
       <select id="f-day-impact">
-        <option value=""${OAD._dayImpact(t.day_impact) === '' ? ' selected' : ''}>Normal work day</option>
+        <option value=""${OAD._dayImpact(t.day_impact) === '' ? ' selected' : ''}>Empty, available day</option>
+        <option value="normal"${OAD._dayImpact(t.day_impact) === 'normal' ? ' selected' : ''}>Normal work day</option>
         <option value="partial"${t.day_impact === 'partial' ? ' selected' : ''}>Part of this day is gone</option>
         <option value="full"${t.day_impact === 'full' ? ' selected' : ''}>This whole day is gone</option>
         <option value="windshield"${t.day_impact === 'windshield' ? ' selected' : ''}>Driving day. Calls fit, desk work does not</option>
       </select>
-      <div class="text-muted text-sm">Uses the next action date, or the deadline when that is empty. The assistant relates that day to the work due the same week. It does not block that work. A driving day still allows calls.</div>
+      <div class="text-muted text-sm">Empty means the day is available. A normal work day is a scheduled thread and does not mark the day gone. Part of the day, the whole day, or a driving day is what the assistant relates to work due the same week. A driving day still allows calls.</div>
     </div>`;
 };
 
@@ -407,21 +486,51 @@ OAD._readThreadForm = function (base) {
                          : false,
     stage: document.getElementById('f-stage')?.value || null
   });
-  if (document.getElementById('f-every') && OAD.Repeat && OAD.Repeat.commit) {
-    var typed = document.getElementById('f-repeat-next');
-    var typedValue = typed ? typed.value : '';
-    var opened = OAD.Repeat._opened && OAD.Repeat._opened.f;
-    var committed = OAD.Repeat.commit(
-      base,
-      OAD.Repeat.readFields('f'),
-      typedValue,
-      typedValue !== (base.next_due || ''),
-      opened
-    );
-    data.repeat = committed.repeat;
-    data.next_due = committed.next_due;
-    data.days_of_week = committed.days_of_week;
-    data._repeatNote = committed.note;
+  var kindEl = document.getElementById('f-kind');
+  if (kindEl) {
+    var kind = kindEl.value === 'habit' || kindEl.value === 'cadence' ? kindEl.value : null;
+    data.thread_kind = kind;
+    if (kind === 'habit') {
+      data.time_of_day = document.getElementById('f-habit-time')?.value || 'morning';
+      data.why = (document.getElementById('f-habit-why')?.value || '').trim();
+      if (!data.phase) data.phase = 'active';
+    } else if (kind === 'cadence') {
+      data.consequences = (document.getElementById('f-cadence-consequences')?.value || '').trim();
+      var lastDone = document.getElementById('f-cadence-last');
+      if (lastDone) data.last_completed = lastDone.value || null;
+    } else if (base.thread_kind === 'habit' || base.thread_kind === 'cadence') {
+      data.repeat = null;
+      data.next_due = null;
+      data.days_of_week = [];
+    }
+    if (kind && document.getElementById('f-every') && OAD.Repeat && OAD.Repeat.commit) {
+      var typed = document.getElementById('f-repeat-next');
+      var typedValue = typed ? typed.value : '';
+      var opened = OAD.Repeat._opened && OAD.Repeat._opened.f;
+      var committed = OAD.Repeat.commit(
+        base,
+        OAD.Repeat.readFields('f'),
+        typedValue,
+        typedValue !== (base.next_due || ''),
+        opened
+      );
+      data.repeat = committed.repeat;
+      data.next_due = committed.next_due;
+      data.days_of_week = committed.days_of_week;
+      data._repeatNote = committed.note;
+    }
+    if (!kind && OAD.Schedule && OAD.Schedule.ruleFromDays) {
+      var workDays = [];
+      document.querySelectorAll('.f-workday:checked').forEach(function (el) {
+        workDays.push(parseInt(el.value, 10));
+      });
+      var workRule = OAD.Schedule.ruleFromDays(workDays);
+      var workNote = OAD.Repeat && OAD.Repeat.changeNote(base.repeat, workRule);
+      data.repeat = workRule;
+      data.days_of_week = workRule ? workRule.days_of_week.slice() : [];
+      data.next_due = null;
+      if (workNote) data._repeatNote = workNote;
+    }
   }
   var parentInput = document.getElementById('f-parent-uuid');
   if (parentInput) {
@@ -451,6 +560,7 @@ OAD.openPromoteIdeaModal = function (id) {
       <button onclick="OAD._savePromotedThread()">Create Thread</button>
     </div>`);
   OAD._initParentPicker();
+  OAD._initThreadSchedule(starter);
 };
 
 OAD._savePromotedThread = function () {
@@ -483,6 +593,7 @@ OAD.openNewThreadModal = function () {
       <button onclick="OAD._saveNewThread()">Create Thread</button>
     </div>`);
   OAD._initParentPicker();
+  OAD._initThreadSchedule(blank);
 };
 
 OAD._saveNewThread = function () {
@@ -508,6 +619,16 @@ OAD._saveNewThread = function () {
 OAD.openEditModal = function (id) {
   const t = OAD.getThread(id);
   if (!t) return;
+  // Habits and cadences keep their own schedule fields (repeat, next_due, time_of_day).
+  // Opening one from a list, the detail view, or the graph must use that form.
+  if (t.thread_kind === 'habit') {
+    OAD.openEditHabitModal(id);
+    return;
+  }
+  if (t.thread_kind === 'cadence') {
+    OAD.openEditCadenceModal(id);
+    return;
+  }
   OAD.openModal(`
     <h2>Edit Thread</h2>
     ${OAD._threadForm(t)}
@@ -516,11 +637,8 @@ OAD.openEditModal = function (id) {
       <button class="secondary" onclick="OAD.closeModal()">Cancel</button>
       <button onclick="OAD._saveEditThread(${id})">Save</button>
     </div>`);
-  if ((t.thread_kind === 'habit' || t.thread_kind === 'cadence') && OAD.Repeat && OAD.Repeat.remember) {
-    OAD.Repeat.syncFields('f', false);
-    OAD.Repeat.remember('f');
-  }
   OAD._initParentPicker();
+  OAD._initThreadSchedule(t);
 };
 
 OAD._saveEditThread = function (id) {
@@ -547,6 +665,9 @@ OAD._saveEditThread = function (id) {
     }
   }
   if (prev.priority !== data.priority) notes.push(`Priority → ${data.priority}`);
+  if ((t.thread_kind || null) !== (data.thread_kind || null)) {
+    notes.push('Kind → ' + (data.thread_kind || 'thread'));
+  }
   if (!prev.assumption_verified && data.assumption_verified) notes.push('Assumption verified');
   if (repeatNote) notes.push(repeatNote);
   var nextParent = data.parent_uuid || null;
@@ -1443,6 +1564,195 @@ OAD._repeatCommitFromForm = function (base, prefix) {
     typedValue !== ((base && base.next_due) || ''),
     opened
   );
+};
+
+// Weekdays for an ordinary thread. Habits and cadences keep their own editor.
+OAD.Schedule.weekdayFieldsHtml = function (thread) {
+  var kind = thread && (thread.thread_kind === 'habit' || thread.thread_kind === 'cadence');
+  var selected = OAD.Schedule.checkedDays(thread);
+  var names = OAD._DAY_NAMES || ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  var boxes = names.map(function (name, i) {
+    var on = selected.indexOf(i) !== -1;
+    return '<label class="dow-checkbox"><input type="checkbox" class="f-workday" value="' + i + '"' +
+      (on ? ' checked' : '') + ' onchange="OAD.Schedule.onWeekdayToggle()"> ' + name + '</label>';
+  }).join('');
+  var id = thread && thread.id != null ? thread.id : 'null';
+  return '<div id="f-weekdays" class="' + (kind ? 'hidden' : '') + '">' +
+    '<div class="field">' +
+      '<label>Weekdays</label>' +
+      '<div class="dow-picker">' + boxes + '</div>' +
+      '<div class="text-muted text-sm">Checked days repeat. Generate turns a date range into one thread per day.</div>' +
+    '</div>' +
+    '<div class="field">' +
+      '<button type="button" class="secondary' + (selected.length ? '' : ' hidden') + '" id="f-generate" onclick="OAD.Schedule.openFromForm(' + id + ')">Generate</button>' +
+    '</div>' +
+  '</div>';
+};
+
+OAD.Schedule.onWeekdayToggle = function () {
+  var any = false;
+  document.querySelectorAll('.f-workday').forEach(function (el) { if (el.checked) any = true; });
+  var btn = document.getElementById('f-generate');
+  if (btn) btn.classList.toggle('hidden', !any);
+};
+
+OAD.Schedule._monthRange = function (today) {
+  var parts = String(today || '').split('-');
+  if (parts.length < 2) return { start: '', end: '' };
+  var y = parseInt(parts[0], 10);
+  var m = parseInt(parts[1], 10);
+  if (!y || !m) return { start: '', end: '' };
+  var last = new Date(y, m, 0).getDate();
+  var mm = (m < 10 ? '0' : '') + m;
+  var dd = (last < 10 ? '0' : '') + last;
+  return { start: y + '-' + mm + '-01', end: y + '-' + mm + '-' + dd };
+};
+
+OAD.Schedule.openFromForm = function (id) {
+  var kindEl = document.getElementById('f-kind');
+  if (kindEl && (kindEl.value === 'habit' || kindEl.value === 'cadence')) return;
+  var days = [];
+  document.querySelectorAll('.f-workday:checked').forEach(function (el) {
+    days.push(parseInt(el.value, 10));
+  });
+  var rule = OAD.Schedule.ruleFromDays(days);
+  if (!rule) return;
+
+  var thread = id ? OAD.getThread(id) : null;
+  var suppressed = OAD._suppressSaveDB;
+  OAD._suppressSaveDB = true;
+  try {
+    if (!thread) {
+      // The new-thread form has no id yet. Generate saves it and continues.
+      var data = OAD._readThreadForm(OAD.makeThread());
+      if (!data) return;
+      var repeatNote = data._repeatNote || '';
+      delete data._repeatNote;
+      thread = OAD.addThread(data);
+      if (thread.parent_uuid && typeof OAD.syncParentEdge === 'function') OAD.syncParentEdge(thread, null);
+      OAD.addEvolution(thread.id, repeatNote ? ('Thread created. ' + repeatNote) : 'Thread created.');
+    } else {
+      var titleEl = document.getElementById('f-title');
+      var title = titleEl ? titleEl.value.trim() : (thread.title || '');
+      if (!title) { alert('Title is required.'); return; }
+      var note = OAD.Repeat.changeNote(thread.repeat, rule);
+      var patch = {
+        repeat: rule,
+        days_of_week: rule.days_of_week.slice(),
+        next_due: null
+      };
+      if (title !== thread.title) patch.title = title;
+      var area = document.getElementById('f-area');
+      if (area && area.value) patch.life_area = area.value;
+      OAD.updateThread(thread.id, patch);
+      if (note) OAD.addEvolution(thread.id, note);
+    }
+  } finally {
+    OAD._suppressSaveDB = suppressed;
+  }
+  if (!thread || thread.id == null) return;
+  if (OAD.saveDB) OAD.saveDB();
+  if (typeof OAD.refreshActiveView === 'function') {
+    try { OAD.refreshActiveView(); } catch (e) { /* the generate modal still opens */ }
+  }
+  OAD.Schedule._threadId = thread.id;
+  var range = OAD.Schedule._monthRange(OAD.todayStr());
+  OAD.Schedule.renderGenerate(range.start, range.end);
+};
+
+OAD.Schedule.exceptionRowHtml = function (date, title) {
+  return '<div class="field-row gen-exception">' +
+    '<div class="field"><label>Date</label><input type="date" class="gen-ex-date" value="' + OAD.esc(date || '') + '"></div>' +
+    '<div class="field"><label>Title</label><input type="text" class="gen-ex-title" value="' + OAD.esc(title || '') + '" placeholder="Holiday"></div>' +
+  '</div>';
+};
+
+OAD.Schedule.previewText = function (start, end, plan) {
+  plan = plan || { work: [], holidays: [], skippedWork: [], skippedHolidays: [] };
+  if (!start || !end) return 'Choose a start and an end.';
+  if (start > end) return 'The end is before the start.';
+  var work = plan.work.length;
+  var holidays = plan.holidays.length;
+  var skipped = plan.skippedWork.length + plan.skippedHolidays.length;
+  if (!work && !holidays) {
+    return skipped ? 'Nothing new. Those days are already generated.' : 'Nothing to generate.';
+  }
+  var text = work + ' work ' + (work === 1 ? 'day' : 'days') + '. ' +
+    holidays + (holidays === 1 ? ' holiday.' : ' holidays.');
+  if (skipped) text += ' ' + skipped + ' already generated, left as they are.';
+  return text;
+};
+
+OAD.Schedule._planFromForm = function () {
+  var thread = OAD.getThread(OAD.Schedule._threadId);
+  var startEl = document.getElementById('gen-start');
+  var endEl = document.getElementById('gen-end');
+  var start = startEl ? startEl.value : '';
+  var end = endEl ? endEl.value : '';
+  var exceptions = [];
+  document.querySelectorAll('.gen-exception').forEach(function (row) {
+    var date = row.querySelector('.gen-ex-date');
+    var title = row.querySelector('.gen-ex-title');
+    exceptions.push({ date: date ? date.value : '', title: title ? title.value : '' });
+  });
+  var empty = { work: [], holidays: [], skippedWork: [], skippedHolidays: [] };
+  return {
+    thread: thread,
+    start: start,
+    end: end,
+    exceptions: exceptions,
+    plan: thread ? OAD.Schedule.plan(thread, start, end, exceptions) : empty
+  };
+};
+
+OAD.Schedule.refreshPreview = function () {
+  var read = OAD.Schedule._planFromForm();
+  var el = document.getElementById('gen-preview');
+  if (el) el.textContent = OAD.Schedule.previewText(read.start, read.end, read.plan);
+  var btn = document.getElementById('gen-confirm');
+  if (btn) btn.disabled = !(read.plan.work.length || read.plan.holidays.length);
+};
+
+OAD.Schedule.addExceptionRow = function () {
+  var host = document.getElementById('gen-exceptions');
+  if (!host) return;
+  host.insertAdjacentHTML('beforeend', OAD.Schedule.exceptionRowHtml('', ''));
+};
+
+OAD.Schedule.renderGenerate = function (start, end) {
+  OAD.openModal(
+    '<h2>Generate</h2>' +
+    '<p class="text-muted text-sm">One thread for each checked weekday in the range. An exception is its own thread, and the whole day is gone.</p>' +
+    '<div class="field-row">' +
+      '<div class="field"><label>Start</label><input id="gen-start" type="date" value="' + OAD.esc(start || '') + '"></div>' +
+      '<div class="field"><label>End</label><input id="gen-end" type="date" value="' + OAD.esc(end || '') + '"></div>' +
+    '</div>' +
+    '<div class="field"><label>Exceptions</label><div id="gen-exceptions">' +
+      OAD.Schedule.exceptionRowHtml('', '') +
+      OAD.Schedule.exceptionRowHtml('', '') +
+    '</div></div>' +
+    '<div class="field"><button type="button" class="secondary" onclick="OAD.Schedule.addExceptionRow()">Add exception</button></div>' +
+    '<p id="gen-preview" class="text-sm"></p>' +
+    '<div class="modal-footer">' +
+      '<button type="button" class="secondary" onclick="OAD.closeModal()">Cancel</button>' +
+      '<button type="button" id="gen-confirm" onclick="OAD.Schedule.confirmGenerate()">Create these days</button>' +
+    '</div>'
+  );
+  var box = document.querySelector('#modal-overlay .modal');
+  if (box) {
+    box.addEventListener('input', OAD.Schedule.refreshPreview);
+    box.addEventListener('change', OAD.Schedule.refreshPreview);
+  }
+  OAD.Schedule.refreshPreview();
+};
+
+OAD.Schedule.confirmGenerate = function () {
+  var read = OAD.Schedule._planFromForm();
+  if (!read.thread) return;
+  if (!read.plan.work.length && !read.plan.holidays.length) return;
+  OAD.Schedule.generate(read.thread, read.start, read.end, read.exceptions);
+  OAD.closeModal();
+  if (typeof OAD.refreshActiveView === 'function') OAD.refreshActiveView();
 };
 
 // ── Cadence modals ───────────────────────────────────────────────────

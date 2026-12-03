@@ -549,6 +549,219 @@ OAD.Repeat = (function () {
   };
 })();
 
+// Weekdays on an ordinary thread, expanded into one thread per day.
+// Repeat.ensure still ignores anything that is not a habit or a cadence,
+// so the template does not grow a next_due. Generate is the only writer.
+OAD.Schedule = {
+  ruleFromDays: function (days) {
+    if (!OAD.Repeat) return null;
+    var rule = OAD.Repeat.parse({
+      every: 1,
+      unit: 'week',
+      days_of_week: days || [],
+      anchor: 'schedule'
+    });
+    if (!rule || !rule.days_of_week.length) return null;
+    return rule;
+  },
+
+  checkedDays: function (thread) {
+    var rule = thread && OAD.Repeat && OAD.Repeat.parse(thread.repeat);
+    if (rule && rule.unit === 'week' && rule.days_of_week.length) return rule.days_of_week.slice();
+    if (!thread || !Array.isArray(thread.days_of_week)) return [];
+    return thread.days_of_week.map(function (d) { return parseInt(d, 10); }).filter(function (n) {
+      return n >= 0 && n <= 6;
+    });
+  },
+
+  _isDate: function (value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    var p = value.split('-');
+    var y = Number(p[0]);
+    var m = Number(p[1]);
+    var d = Number(p[2]);
+    var dt = new Date(y, m - 1, d);
+    return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+  },
+
+  dates: function (rule, start, end) {
+    var out = [];
+    if (!OAD.Repeat || !rule || !OAD.Schedule._isDate(start) || !OAD.Schedule._isDate(end) || start > end) return out;
+    var cursor = OAD.Repeat.firstOnOrAfter(rule, start);
+    var guard = 0;
+    while (cursor && cursor <= end && guard < 4000) {
+      out.push(cursor);
+      var next = OAD.Repeat.nextAfter(rule, cursor);
+      if (!next || next <= cursor) break;
+      cursor = next;
+      guard++;
+    }
+    return out;
+  },
+
+  exceptionsInRange: function (exceptions, start, end) {
+    var seen = {};
+    var out = [];
+    (exceptions || []).forEach(function (ex) {
+      if (!ex) return;
+      var date = ex.date || '';
+      var title = String(ex.title || '').trim();
+      if (!OAD.Schedule._isDate(date) || !title) return;
+      if (start && date < start) return;
+      if (end && date > end) return;
+      if (seen[date]) return;
+      seen[date] = true;
+      out.push({ date: date, title: title });
+    });
+    return out;
+  },
+
+  _marked: function (templateUuid, date) {
+    return (OAD.DB.threads || []).some(function (thread) {
+      if (!thread) return false;
+      var meta = thread.metadata || {};
+      if (meta.generated_from === templateUuid && meta.generated_date === date) return true;
+      if (thread.parent_uuid === templateUuid && thread.next_action_date === date) return true;
+      return false;
+    });
+  },
+
+  plan: function (template, start, end, exceptions) {
+    var result = { work: [], holidays: [], skippedWork: [], skippedHolidays: [] };
+    if (!template || !template.uuid) return result;
+    if (!OAD.Schedule._isDate(start) || !OAD.Schedule._isDate(end) || start > end) return result;
+    var rule = OAD.Repeat && OAD.Repeat.parse(template.repeat);
+    if (!rule || rule.unit !== 'week' || !rule.days_of_week.length) return result;
+    var holidayList = OAD.Schedule.exceptionsInRange(exceptions, start, end);
+    var holidayOn = {};
+    holidayList.forEach(function (ex) { holidayOn[ex.date] = ex; });
+    OAD.Schedule.dates(rule, start, end).forEach(function (date) {
+      if (holidayOn[date]) return;
+      if (OAD.Schedule._marked(template.uuid, date)) result.skippedWork.push(date);
+      else result.work.push(date);
+    });
+    holidayList.forEach(function (ex) {
+      if (OAD.Schedule._marked(template.uuid, ex.date)) result.skippedHolidays.push(ex);
+      else result.holidays.push(ex);
+    });
+    return result;
+  },
+
+  _countPhrase: function (n, singular, plural) {
+    return n + ' ' + (n === 1 ? singular : plural);
+  },
+
+  // Tue 12/1. The date is part of the title so a month of work days is not
+  // twenty copies of the template, which CHE-010 reports as duplicates.
+  dayLabel: function (date) {
+    if (!OAD.Schedule._isDate(date)) return '';
+    var p = date.split('-');
+    var dt = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    var names = OAD._DAY_NAMES || ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    return names[dt.getDay()] + ' ' + (dt.getMonth() + 1) + '/' + dt.getDate();
+  },
+
+  dayTitle: function (base, date) {
+    var title = String(base || '').trim() || 'Work day';
+    var label = OAD.Schedule.dayLabel(date);
+    if (!label || title.slice(-label.length) === label) return title;
+    return title + ' — ' + label;
+  },
+
+  // A generated day that still wears the template title gets the date.
+  // A holiday keeps the title that was typed. An edited title stays edited.
+  retitleCopies: function (threads) {
+    var byUuid = {};
+    (threads || []).forEach(function (thread) {
+      if (thread && thread.uuid) byUuid[thread.uuid] = thread;
+    });
+    (threads || []).forEach(function (thread) {
+      if (!thread || !thread.metadata) return;
+      var from = thread.metadata.generated_from;
+      var date = thread.metadata.generated_date;
+      if (!from || !date || thread.day_impact === 'full') return;
+      var parent = byUuid[from];
+      if (!parent) return;
+      var base = String(parent.title || '').trim();
+      if (!base || thread.title !== base) return;
+      var next = OAD.Schedule.dayTitle(base, date);
+      if (!next || next === thread.title) return;
+      thread.title = next;
+      if (Array.isArray(thread.evolution_log)) {
+        thread.evolution_log.push({
+          date: (typeof OAD.todayStr === 'function') ? OAD.todayStr() : date,
+          note: 'Title set to the day so it is not a duplicate of the schedule.'
+        });
+      }
+    });
+  },
+
+  generate: function (template, start, end, exceptions) {
+    var planned = OAD.Schedule.plan(template, start, end, exceptions);
+    var created = [];
+    var suppressed = OAD._suppressSaveDB;
+    OAD._suppressSaveDB = true;
+    try {
+      planned.work.forEach(function (date) {
+        var spec = {
+          title: OAD.Schedule.dayTitle(template.title, date),
+          status: 'open',
+          priority: template.priority || 'medium',
+          parent_uuid: template.uuid,
+          next_action_date: date,
+          day_impact: 'normal',
+          deadline: null,
+          repeat: null,
+          days_of_week: [],
+          thread_kind: null,
+          next_due: null,
+          metadata: { generated_from: template.uuid, generated_date: date }
+        };
+        if (template.life_area) spec.life_area = template.life_area;
+        var thread = OAD.addThread(OAD.makeThread(spec));
+        if (typeof OAD.syncParentEdge === 'function') OAD.syncParentEdge(thread, null);
+        created.push(thread);
+      });
+      planned.holidays.forEach(function (ex) {
+        var spec = {
+          title: ex.title,
+          status: 'open',
+          priority: template.priority || 'medium',
+          parent_uuid: null,
+          next_action_date: ex.date,
+          day_impact: 'full',
+          deadline: null,
+          repeat: null,
+          days_of_week: [],
+          thread_kind: null,
+          next_due: null,
+          metadata: { generated_from: template.uuid, generated_date: ex.date }
+        };
+        if (template.life_area) spec.life_area = template.life_area;
+        created.push(OAD.addThread(OAD.makeThread(spec)));
+      });
+      if (created.length && OAD.Capacity && OAD.Capacity.syncEdges) OAD.Capacity.syncEdges();
+    } finally {
+      OAD._suppressSaveDB = suppressed;
+    }
+    if (created.length && template.id != null && typeof OAD.addEvolution === 'function') {
+      var parts = [];
+      if (planned.work.length) parts.push(OAD.Schedule._countPhrase(planned.work.length, 'work day', 'work days'));
+      if (planned.holidays.length) parts.push(OAD.Schedule._countPhrase(planned.holidays.length, 'holiday', 'holidays'));
+      OAD.addEvolution(template.id, 'Generated ' + parts.join(' and ') + ' from ' + start + ' through ' + end + '.');
+    } else if (created.length && typeof OAD.saveDB === 'function') {
+      OAD.saveDB();
+    }
+    return {
+      created: created,
+      work: planned.work,
+      holidays: planned.holidays,
+      skippedWork: planned.skippedWork,
+      skippedHolidays: planned.skippedHolidays
+    };
+  }
+};
+
 OAD.nextCadenceDue = function (recurrence, fromDate, daysOfWeek) {
   var suffix = (OAD.Config && OAD.Config.timeSuffix) || 'T00:00:00';
 
@@ -966,20 +1179,21 @@ OAD.calculateCriticalPath = function (threadId, visited) {
 // ── Capacity assistant ────────────────────────────────────────────────
 // A thread with day_impact 'full', 'partial', or 'windshield' occupies one
 // day (its next action date, or its deadline when the next action is empty).
-// That day is lost desk time. It is not a block. Pressure does not follow it.
-// windshield still allows a call, dictation, or audio. Deliverables due
-// inside the following 6 days relate back to that day, and the banner says
-// when the lost day means the work has to start earlier. The last two clear
-// desk days before a deadline are the load days. A start later than the
-// first of those is late. Partial and windshield days are not clear desk
-// days. The banner stays quiet past 21 days so a far deadline is not this
-// week's advice. Edges are not horizon-limited: a marked day connects to
-// whatever open deliverable actually falls in its window.
+// That day is lost desk time. It is not a block of hours. Pressure does not
+// follow it. windshield still allows a call, dictation, or audio.
+//
+// The banner names a day only when occupied days inside the 6-day window
+// leave one clear day, or none. A clear day is today or later, and before
+// the deadline. Today still counts in the evening. Two or more clear days
+// are a normal runway: the thread stays where its next action already is,
+// and the TOAT chooses today's thread. The banner does not. Partial and
+// windshield days are not clear desk days. The banner stays quiet past 21
+// days. Edges are not horizon-limited: a marked day connects to whatever
+// open deliverable actually falls in its window.
 
 OAD.Capacity = {
   HORIZON_DAYS: 21,
-  WINDOW_DAYS: 6,
-  LOAD_DAYS: 2
+  WINDOW_DAYS: 6
 };
 
 OAD.Capacity._addDays = function (iso, n) {
@@ -1009,6 +1223,7 @@ OAD.Capacity._occupied = function (thread) {
   return OAD.Capacity._isDate(date) ? date : '';
 };
 
+// 'normal' is a scheduled work day. It is not occupied. Blank is an empty day.
 OAD.Capacity._isLostImpact = function (impact) {
   return impact === 'full' || impact === 'partial' || impact === 'windshield';
 };
@@ -1051,27 +1266,33 @@ OAD.Capacity._lostDays = function (threads) {
   return byDate;
 };
 
-OAD.Capacity._loadDays = function (deadline, lostByDate) {
+// Clear days before the deadline, oldest first, inside the 6-day window.
+// With today, a date before today is dropped. Without today, the day brief
+// still receives the two clear days nearest the deadline so a move off an
+// occupied day lands where it did before this banner rule.
+OAD.Capacity._loadDays = function (deadline, lostByDate, today) {
   var found = [];
   var i;
   for (i = 1; i <= OAD.Capacity.WINDOW_DAYS; i++) {
     var date = OAD.Capacity._addDays(deadline, -i);
+    if (today && date < today) break;
     var lost = lostByDate[date];
     if (lost && OAD.Capacity._isLostImpact(lost.impact)) continue;
     found.push(date);
-    if (found.length === OAD.Capacity.LOAD_DAYS) break;
   }
   found.reverse();
+  if (!today) return found.slice(-2);
   return found;
 };
 
 OAD.Capacity._isLate = function (thread, deadline, loadDays, lostByDate) {
+  if (loadDays && loadDays.length >= 2) return false;
   var next = thread.next_action_date || '';
   if (!OAD.Capacity._isDate(next)) return true;
   var onLost = lostByDate[next];
   if (onLost && !(onLost.impact === 'windshield' && OAD.Capacity._fitsWindshield(thread))) return true;
   if (next === deadline) return true;
-  if (!loadDays.length) return true;
+  if (!loadDays || !loadDays.length) return true;
   return next > loadDays[0];
 };
 
@@ -1095,7 +1316,7 @@ OAD.Capacity.analyze = function (threads, todayStr) {
       });
       byDeadline[deadline] = {
         deadline: deadline,
-        loadDays: OAD.Capacity._loadDays(deadline, lost),
+        loadDays: OAD.Capacity._loadDays(deadline, lost, today),
         capacity: capacity,
         late: []
       };
@@ -1243,9 +1464,8 @@ OAD.Capacity._drivePhrase = function (minutes) {
 };
 
 OAD.Capacity._planText = function (loadDays) {
-  if (!loadDays || !loadDays.length) return 'No clear day left before this deadline.';
-  var labels = loadDays.map(OAD.Capacity._label);
-  return 'Start ' + labels[0] + '. Load ' + labels.join(' and ') + '.';
+  if (!loadDays || loadDays.length !== 1) return 'No clear day left before this deadline.';
+  return OAD.Capacity._label(loadDays[0]) + ' is the last clear day before this deadline.';
 };
 
 OAD.Capacity._name = function () {
@@ -1736,6 +1956,16 @@ OAD._che014_urgencyContradiction = function (thread) {
   return null;
 };
 
+// A generated work day and its template are one schedule, not two copies.
+OAD._che010_sameSchedule = function (a, b) {
+  var fromA = a && a.metadata && a.metadata.generated_from;
+  var fromB = b && b.metadata && b.metadata.generated_from;
+  if (fromA && fromB && fromA === fromB) return true;
+  if (fromA && b && fromA === b.uuid) return true;
+  if (fromB && a && fromB === a.uuid) return true;
+  return false;
+};
+
 // CHE-010: Duplicate or near-duplicate open/waiting thread titles (>85% Jaccard similarity).
 OAD._che010_duplicateTitles = function (threads) {
   var alerts = [];
@@ -1745,6 +1975,7 @@ OAD._che010_duplicateTitles = function (threads) {
     for (var j = i + 1; j < active.length; j++) {
       var a = active[i], b = active[j];
       if (!a.title || !b.title) continue;
+      if (OAD._che010_sameSchedule(a, b)) continue;
       if (OAD._cheTitleSimilarity(a.title, b.title) >= 0.85) {
         var key = [a.uuid, b.uuid].sort().join('|');
         if (seen[key]) continue;

@@ -406,6 +406,7 @@ OAD.renderDetail = function (id) {
     else if (OAD._lastView === 'Habits') label = 'Back to Habits';
     else if (OAD._lastView === 'Cadences') label = 'Back to Cadences';
     else if (OAD._lastView === 'Proposals') label = 'Back to Proposals';
+    else if (OAD._lastView === 'Pool') label = 'Back to Pool';
     
     var backFn = '';
     if (OAD._lastView === 'Graph') backFn = 'OAD.renderGraphView()';
@@ -417,6 +418,7 @@ OAD.renderDetail = function (id) {
     else if (OAD._lastView === 'Habits') backFn = 'OAD.renderHabitPanel()';
     else if (OAD._lastView === 'Cadences') backFn = 'OAD.renderCadencePanel()';
     else if (OAD._lastView === 'Proposals') backFn = 'OAD.renderProposalsPanel()';
+    else if (OAD._lastView === 'Pool') backFn = 'OAD.Crm.openPoolView()';
     
     backBtnHtml = `<button class="ghost" onclick="${backFn}" style="margin-right:auto;display:flex;align-items:center;gap:6px">← ${label}</button>`;
   }
@@ -553,6 +555,8 @@ OAD.renderDetail = function (id) {
         ${OAD._bollardButtonHtml(t)}
       </div>
     </div>
+
+    ${(OAD.Crm && typeof OAD.Crm.contactStateHtml === 'function') ? OAD.Crm.contactStateHtml(t) : ''}
 
     ${OAD._threadFamilyHtml(t)}
 
@@ -1301,7 +1305,7 @@ OAD.renderTodayView = function () {
     const badge = isOverdue ? '<span class="ds-status-badge ds-badge-overdue" aria-label="Overdue">OVERDUE</span>' : '';
     const rowClass = 'ds-row ds-cadence ds-row-' + (isOverdue ? 'overdue' : 'today');
     const dateHtml = c.next_due ? '<span class="ds-meta-tag" style="margin-right:12px">' + OAD.esc(OAD.formatDate(c.next_due)) + '</span>' : '';
-    return '<div class="' + rowClass + '">' +
+    return '<div class="' + rowClass + '" role="button" aria-label="Edit ' + OAD.esc(c.title) + '" onclick="OAD.openEditCadenceModal(' + c.id + ')">' +
       '<div class="ds-row-main">' +
         '<span class="ds-type-tag ds-type-cadence" aria-label="Cadence">📅 cadence</span>' +
         '<div class="ds-row-text">' +
@@ -1673,7 +1677,7 @@ OAD.renderDailyView = function () {
     const badge = isOverdue ? '<span class="ds-status-badge ds-badge-overdue" aria-label="Overdue">⚠ OVERDUE</span>' : '';
     const rowClass = 'ds-row ds-cadence ds-row-' + (isOverdue ? 'q1' : 'q2');
     const dateHtml = c.next_due ? '<span class="ds-meta-tag" style="margin-right:12px">' + OAD.esc(OAD.formatDate(c.next_due)) + '</span>' : '';
-    return '<div class="' + rowClass + '">' +
+    return '<div class="' + rowClass + '" role="button" aria-label="Edit ' + OAD.esc(c.title) + '" onclick="OAD.openEditCadenceModal(' + c.id + ')">' +
       '<div class="ds-row-main">' +
         '<span class="ds-type-tag ds-type-cadence" aria-label="Cadence">📅 cadence</span>' +
         '<div class="ds-row-text">' +
@@ -1847,6 +1851,8 @@ OAD.renderDailyView = function () {
         '</div>' +
         '<div class="ds-quick-actions">' +
           '<button class="success" type="button" onclick="OAD.openNewThreadModal()">+ New Task</button>' +
+          '<button class="secondary" type="button" id="new-habit-open" onclick="OAD.openNewHabitModal()">+ New Habit</button>' +
+          '<button class="secondary" type="button" id="new-cadence-open" onclick="OAD.openNewCadenceModal()">+ New Cadence</button>' +
           '<button class="secondary" type="button" id="day-brief-open" onclick="OAD.DayBrief.toggle()">Tell me about a day</button>' +
         '</div>' +
       '</header>' +
@@ -1990,7 +1996,7 @@ OAD.renderMatrixView = function () {
     const badge = isOverdue ? '<span class="ds-status-badge ds-badge-overdue" aria-label="Overdue">⚠ OVERDUE</span>' : '';
     const rowClass = 'ds-row ds-cadence ds-row-' + (isOverdue ? 'q1' : 'q2');
     const dateHtml = c.next_due ? '<span class="ds-meta-tag" style="margin-right:12px">' + OAD.esc(OAD.formatDate(c.next_due)) + '</span>' : '';
-    return '<div class="' + rowClass + '">' +
+    return '<div class="' + rowClass + '" role="button" aria-label="Edit ' + OAD.esc(c.title) + '" onclick="OAD.openEditCadenceModal(' + c.id + ')">' +
       '<div class="ds-row-main">' +
         '<span class="ds-type-tag ds-type-cadence" aria-label="Cadence">📅 cadence</span>' +
         '<div class="ds-row-text">' +
@@ -2186,6 +2192,7 @@ OAD.goBackToLastView = function () {
   else if (lv === 'Habits') OAD.renderHabitPanel();
   else if (lv === 'Cadences') OAD.renderCadencePanel();
   else if (lv === 'Proposals') OAD.renderProposalsPanel();
+  else if (lv === 'Pool' && OAD.Crm && typeof OAD.Crm.openPoolView === 'function') OAD.Crm.openPoolView();
   else OAD.renderDailyView();
 };
 

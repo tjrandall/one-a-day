@@ -3377,6 +3377,150 @@ OAD.test('daily summary rendering validates correct elements and no exceptions',
   }
 });
 
+OAD.test('Daily offers New Habit and New Cadence, and those forms persist schedule fields', function () {
+  const originalThreads = OAD.DB.threads;
+  const originalToat = OAD.DB.toat;
+  const panel = document.getElementById('detail-content');
+  const originalHTML = panel ? panel.innerHTML : '';
+  try {
+    OAD.DB.threads = (OAD.DB.threads || []).filter(function (t) {
+      return t.title !== '__dash_habit__' && t.title !== '__dash_cadence__';
+    });
+    OAD.renderDailyView();
+    const habitBtn = panel.querySelector('#new-habit-open');
+    const cadenceBtn = panel.querySelector('#new-cadence-open');
+    OAD._assert(habitBtn !== null && habitBtn.textContent.indexOf('New Habit') !== -1, 'Daily offers + New Habit beside New Task');
+    OAD._assert(cadenceBtn !== null && cadenceBtn.textContent.indexOf('New Cadence') !== -1, 'Daily offers + New Cadence beside New Task');
+    OAD._assert(panel.querySelector('button[onclick="OAD.openNewThreadModal()"]') !== null, '+ New Task stays');
+
+    habitBtn.click();
+    OAD._assert(document.getElementById('hb-title') !== null, 'New Habit opens the habit form');
+    document.getElementById('hb-title').value = '__dash_habit__';
+    document.getElementById('hb-time').value = 'evening';
+    OAD._saveNewHabit();
+    const habit = (OAD.DB.threads || []).find(function (t) { return t.title === '__dash_habit__'; });
+    OAD._assert(!!habit && habit.thread_kind === 'habit', 'a new habit is stored as thread_kind habit');
+    OAD._assertEqual(habit.time_of_day, 'evening', 'time of day is stored');
+    OAD._assert(!!habit.repeat && !!habit.next_due, 'repeat and next_due are populated');
+    OAD._assert(panel.textContent.indexOf('__dash_habit__') !== -1, 'the new habit appears on the Habits panel');
+    OAD._assert(panel.querySelector('button[onclick="OAD.openNewHabitModal()"]') !== null, 'the Habits panel keeps + Add Habit');
+
+    OAD.openEditModal(habit.id);
+    OAD._assert(document.getElementById('hb-title') !== null, 'editing a habit from a list uses the habit form');
+    OAD._assert(document.getElementById('f-title') === null, 'the generic thread form is not used for a habit');
+    document.getElementById('hb-time').value = 'morning';
+    document.getElementById('hb-repeat-next').value = '2026-12-15';
+    OAD._saveEditHabit(habit.id);
+    const editedHabit = OAD.getHabit(habit.id);
+    OAD._assertEqual(editedHabit.time_of_day, 'morning', 'edited time of day persists');
+    OAD._assertEqual(editedHabit.next_due, '2026-12-15', 'edited habit next_due persists');
+    OAD._assertEqual(editedHabit.thread_kind, 'habit', 'edit keeps thread_kind habit');
+
+    OAD.renderDailyView();
+    panel.querySelector('#new-cadence-open').click();
+    OAD._assert(document.getElementById('cd-title') !== null, 'New Cadence opens the cadence form');
+    document.getElementById('cd-title').value = '__dash_cadence__';
+    OAD._saveNewCadence();
+    const cadence = (OAD.DB.threads || []).find(function (t) { return t.title === '__dash_cadence__'; });
+    OAD._assert(!!cadence && cadence.thread_kind === 'cadence', 'a new cadence is stored as thread_kind cadence');
+    OAD._assert(!!cadence.repeat && !!cadence.next_due, 'cadence repeat and next_due are populated');
+    OAD._assert(panel.textContent.indexOf('__dash_cadence__') !== -1, 'the new cadence appears on the Cadences panel');
+    OAD._assert(panel.querySelector('button[onclick="OAD.openNewCadenceModal()"]') !== null, 'the Cadences panel keeps + Add Cadence');
+
+    OAD.openEditModal(cadence.id);
+    OAD._assert(document.getElementById('cd-title') !== null, 'editing a cadence from a list uses the cadence form');
+    OAD._assert(document.getElementById('f-title') === null, 'the generic thread form is not used for a cadence');
+    document.getElementById('cd-next-due').value = '2026-12-20';
+    OAD._saveEditCadence(cadence.id);
+    const editedCadence = OAD.getCadence(cadence.id);
+    OAD._assertEqual(editedCadence.next_due, '2026-12-20', 'edited cadence next_due persists');
+    OAD._assertEqual(editedCadence.thread_kind, 'cadence', 'edit keeps thread_kind cadence');
+    OAD.closeModal();
+  } finally {
+    OAD.closeModal();
+    OAD.DB.threads = originalThreads;
+    OAD.DB.toat = originalToat;
+    if (panel) panel.innerHTML = originalHTML;
+  }
+});
+
+OAD.test('clicking an upcoming cadence opens the cadence editor', function () {
+  const originalThreads = OAD.DB.threads;
+  const panel = document.getElementById('detail-content');
+  const originalHTML = panel ? panel.innerHTML : '';
+  try {
+    const cadence = OAD.addCadence(OAD.makeCadence({
+      title: '__click_cadence__',
+      next_due: OAD.todayStr(),
+      status: 'open'
+    }));
+    OAD.renderDailyView();
+    const rows = Array.prototype.slice.call(panel.querySelectorAll('.ds-cadence'));
+    const row = rows.filter(function (el) { return el.textContent.indexOf('__click_cadence__') !== -1; })[0];
+    OAD._assert(!!row, 'the cadence is listed under Upcoming Cadences');
+    OAD._assert(row.getAttribute('onclick').indexOf('openEditCadenceModal') !== -1, 'the row click opens the cadence editor');
+    const done = row.querySelector('button.success');
+    OAD._assert(done && done.getAttribute('onclick').indexOf('stopPropagation') !== -1, 'Mark Done does not also open the editor');
+    row.click();
+    const title = document.getElementById('cd-title');
+    OAD._assert(!!title && title.value === '__click_cadence__', 'clicking the row opens the cadence form for that cadence');
+    OAD.closeModal();
+    OAD.deleteCadence(cadence.id);
+  } finally {
+    OAD.closeModal();
+    OAD.DB.threads = originalThreads;
+    if (panel) panel.innerHTML = originalHTML;
+  }
+});
+
+OAD.test('an inbox thread can become a monthly cadence on the 5th and keeps its identity', function () {
+  const orig = OAD.DB.threads;
+  const panel = document.getElementById('detail-content');
+  const html = panel ? panel.innerHTML : '';
+  try {
+    const thread = OAD.addThread(OAD.makeThread({
+      title: 'Report SSI(5th of the month)',
+      status: 'inbox'
+    }));
+    OAD.openEditModal(thread.id);
+    OAD._assert(document.getElementById('f-kind') !== null, 'the thread form offers a kind');
+    OAD._assert(document.getElementById('f-schedule').classList.contains('hidden'), 'repeat stays hidden on a plain thread');
+    OAD._saveEditThread(thread.id);
+    OAD._assertEqual(OAD.getThread(thread.id).thread_kind, null, 'saving without a kind leaves it a thread');
+    OAD._assert(OAD.getThread(thread.id).repeat == null, 'saving without a kind does not invent a repeat');
+
+    OAD.openEditModal(thread.id);
+    document.getElementById('f-kind').value = 'cadence';
+    OAD._onThreadKindChange();
+    OAD._assert(!document.getElementById('f-schedule').classList.contains('hidden'), 'choosing cadence shows the schedule');
+    OAD._assertEqual(document.getElementById('f-unit').value, 'month', 'a new cadence starts monthly');
+    document.getElementById('f-month-day').value = '5';
+    OAD.Repeat.syncFields('f');
+    OAD._saveEditThread(thread.id);
+
+    const saved = OAD.getThread(thread.id);
+    OAD._assertEqual(saved.thread_kind, 'cadence', 'the same thread is now a cadence');
+    OAD._assertEqual(saved.status, 'inbox', 'its status is unchanged');
+    OAD._assertEqual(saved.uuid, thread.uuid, 'it keeps its uuid');
+    OAD._assertEqual(saved.repeat.unit, 'month', 'repeat unit is month');
+    OAD._assertEqual(saved.repeat.every, 1, 'it repeats every month');
+    OAD._assertEqual(saved.repeat.month_day, 5, 'it repeats on the 5th');
+    OAD._assertEqual(saved.next_due, OAD.Repeat.firstOnOrAfter(saved.repeat, OAD.todayStr()), 'next_due is the next 5th');
+    OAD._assert(OAD.getCadence(saved.id) === saved, 'cadence lookup finds this thread');
+    OAD._assert((saved.evolution_log || []).some(function (e) { return e.note.indexOf('Kind → cadence') !== -1; }), 'the log records the kind change');
+
+    OAD.renderCadencePanel();
+    OAD._assert(panel.textContent.indexOf('Report SSI(5th of the month)') !== -1, 'the cadence panel lists it');
+    OAD.openEditModal(saved.id);
+    OAD._assertEqual(document.getElementById('cd-month-day') && document.getElementById('cd-month-day').value, '5', 'opening it again uses the cadence form, still on the 5th');
+    OAD.closeModal();
+  } finally {
+    OAD.closeModal();
+    OAD.DB.threads = orig;
+    if (panel) panel.innerHTML = html;
+  }
+});
+
 OAD.test('Daily is the work list: day box opens on demand, and the week load rides the date field', function () {
   var origThreads = OAD.DB.threads;
   var origExpanded = OAD.DayBrief.expanded;
@@ -3559,6 +3703,53 @@ OAD.test('daily TOAT: a thread with a leftover status of "stalled" (e.g. from an
 
     const toat = OAD.getDailyToat();
     OAD._assert(toat === null, 'a thread with a leftover "stalled" status must never be selected as TOAT — tier 1 is gone');
+  } finally {
+    OAD.DB.threads = originalThreads;
+    OAD.DB.toat = originalToat;
+  }
+});
+
+OAD.test('getDailyToat: a bollard is excluded; an open child and a parent of only closed children stay eligible', function () {
+  const originalThreads = OAD.DB.threads;
+  const originalToat = OAD.DB.toat;
+  try {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 2);
+    const yStr = _localDateStr(yesterday);
+
+    const parent = OAD.makeThread({ id: 1, uuid: '2ba74e0e-c436-4137-8c0e-885803f45465', title: 'Plymouth 18 Remington Ln — Short Sale', status: 'open', next_action_date: yStr });
+    const child = OAD.makeThread({ id: 2, uuid: 'plymouth-child', title: 'Plymouth open child', status: 'open', parent_uuid: parent.uuid, next_action_date: yStr });
+    OAD.DB.threads = [parent, child];
+    OAD.DB.toat = [{ date: OAD.todayStr(), threadId: parent.id }];
+
+    const sticky = OAD.getDailyToat();
+    OAD._assert(sticky !== null, 'a non-bollard stalled thread is still selected');
+    OAD._assertEqual(sticky.uuid, 'plymouth-child', 'a sticky bollard is dropped; the open stalled child is selected');
+    OAD._assert(OAD.DB.toat.some(function (e) { return e.date === OAD.todayStr() && e.threadId === child.id; }), 'today\'s sticky entry is rewritten to the child');
+
+    OAD.DB.toat = [];
+    const fresh = OAD.getDailyToat();
+    OAD._assertEqual(fresh.uuid, 'plymouth-child', 'fresh selection also skips the bollard');
+
+    const waitingParent = OAD.makeThread({ id: 10, uuid: 'waiting-bollard', title: 'Waiting bollard', status: 'waiting', next_action_date: yStr });
+    const freshChild = OAD.makeThread({ id: 11, uuid: 'fresh-child', title: 'Not stalled child', status: 'open', parent_uuid: waitingParent.uuid, next_action_date: '2099-01-01' });
+    OAD.DB.threads = [waitingParent, freshChild];
+    OAD.DB.toat = [];
+    OAD._assertEqual(OAD.getDailyToat(), null, 'a waiting bollard is not selected when it is the only stalled thread');
+
+    const leafParent = OAD.makeThread({ id: 3, uuid: 'closed-parent', title: 'Parent of closed children', status: 'open', next_action_date: yStr });
+    const closedChild = OAD.makeThread({ id: 4, uuid: 'closed-child', title: 'Closed child', status: 'closed', parent_uuid: leafParent.uuid, next_action_date: yStr });
+    OAD.DB.threads = [leafParent, closedChild];
+    OAD.DB.toat = [];
+    const leaf = OAD.getDailyToat();
+    OAD._assert(leaf !== null && leaf.uuid === 'closed-parent', 'a parent whose children are all closed remains eligible');
+
+    OAD.DB.threads = [parent, child];
+    OAD.DB.toat = [];
+    const diag = OAD._toatDiagnostic();
+    OAD._assertEqual(diag.winner.uuid, 'plymouth-child', 'diagnostic winner excludes the bollard');
+    OAD._assert(!diag.candidates.some(function (c) { return c.uuid === parent.uuid; }), 'diagnostic candidates exclude the bollard');
+    OAD._assert(diag.candidates.some(function (c) { return c.uuid === child.uuid && c.won === true && c.tier === 2; }), 'the open child is the winning tier-2 candidate');
   } finally {
     OAD.DB.threads = originalThreads;
     OAD.DB.toat = originalToat;
@@ -7631,31 +7822,40 @@ OAD.boot = async function () {
   }
 };
 
-OAD.test('Capacity: a lost Friday and Saturday pull Sunday work back to Wednesday, and a Wednesday start stays quiet', function () {
+OAD.test('Capacity: two clear days stay quiet, and the last clear day is named once it is the only one', function () {
   var dentist = OAD.makeThread({ title: 'Dentist appointment', status: 'open', day_impact: 'partial', next_action_date: '2026-11-06' });
   var maine = OAD.makeThread({ title: 'Maine trip to move Cydney', status: 'open', day_impact: 'full', next_action_date: '2026-11-07' });
   var cloud = OAD.makeThread({ title: 'CCFAM Wk09 Milestone 4', status: 'open', deadline: '2026-11-08', next_action_date: '2026-11-05' });
   var cornell = OAD.makeThread({ title: 'CAC 107 quiz', status: 'open', deadline: '2026-11-08', next_action_date: '2026-11-05' });
   var early = OAD.makeThread({ title: 'AISYS Wk09', status: 'open', deadline: '2026-11-08', next_action_date: '2026-11-04' });
-  var analysis = OAD.Capacity.analyze([dentist, maine, cloud, cornell, early], '2026-11-04');
-  OAD._assertEqual(analysis.clusters.length, 1, 'one Sunday cluster');
-  OAD._assertEqual(analysis.clusters[0].loadDays.join(','), '2026-11-04,2026-11-05', 'last two clear days are Wednesday and Thursday');
-  var late = analysis.clusters[0].late.map(function (t) { return t.title; }).sort();
-  OAD._assertEqual(late.join('|'), 'CAC 107 quiz|CCFAM Wk09 Milestone 4', 'Thursday starts are late, including Cornell');
-  var html = OAD.Capacity.bannerHtml([dentist, maine, cloud, cornell, early], '2026-11-04');
-  OAD._assert(html.indexOf('Hey T.J.') !== -1, 'addresses T.J.');
-  OAD._assert(html.indexOf('Maine trip to move Cydney') !== -1, 'names the Saturday loss');
-  OAD._assert(html.indexOf('>Dentist appointment</button>') !== -1, 'the Friday cut opens from the notice');
-  OAD._assert(html.indexOf('Wednesday 11/4') !== -1, 'tells him to load Wednesday');
-  OAD._assert(html.indexOf('>CCFAM Wk09 Milestone 4</button>') !== -1, 'late work is a list, not a sentence');
-  OAD._assert(html.indexOf("openThreadFromNotice('") !== -1, 'the late row opens the thread');
-  OAD._assert(html.indexOf('AISYS Wk09') === -1, 'a Wednesday start is not called late');
-  var quiet = OAD.Capacity.analyze([dentist, maine, early], '2026-11-04');
-  OAD._assertEqual(quiet.clusters.length, 0, 'already starting Wednesday produces no cluster');
-  OAD._assertEqual(OAD.Capacity.bannerHtml([dentist, maine, early], '2026-11-04'), '', 'the banner goes quiet once the start is early enough');
+  var sunday = OAD.makeThread({ title: 'Sunday quiz', status: 'open', deadline: '2026-11-08', next_action_date: '2026-11-08' });
+  var onWednesday = OAD.Capacity.analyze([dentist, maine, cloud, cornell, early, sunday], '2026-11-04');
+  OAD._assertEqual(onWednesday.clusters.length, 0, 'Wednesday and Thursday both remain, so there is no runway');
+  OAD._assertEqual(OAD.Capacity.bannerHtml([dentist, maine, cloud, cornell, early], '2026-11-04'), '', 'the banner stays quiet while two clear days remain');
+  var savedToat = OAD.DB.toat;
+  OAD.DB.toat = [{ date: '2026-11-05', threadId: 1 }];
+  try {
+    var onThursday = OAD.Capacity.analyze([dentist, maine, cloud, sunday], '2026-11-05');
+    OAD._assertEqual(onThursday.clusters.length, 1, 'Thursday is the only clear day left');
+    OAD._assertEqual(onThursday.clusters[0].loadDays.join(','), '2026-11-05', 'the clear day is Thursday');
+    var late = onThursday.clusters[0].late.map(function (t) { return t.title; });
+    OAD._assertEqual(late.join('|'), 'Sunday quiz', 'a next action on Sunday is listed');
+    OAD._assert(late.indexOf('CCFAM Wk09 Milestone 4') === -1, 'a next action already on Thursday is not listed');
+    var html = OAD.Capacity.bannerHtml([dentist, maine, cloud, sunday], '2026-11-05');
+    OAD._assert(html.indexOf('Thursday 11/5 is the last clear day before this deadline.') !== -1, 'names Thursday');
+    OAD._assert(html.indexOf('Start ') === -1 && html.indexOf('Load ') === -1, 'does not pack a desk');
+    OAD._assert(html.indexOf('Tuesday 11/3') === -1, 'does not name a day already over');
+    OAD._assert(html.indexOf('Maine trip to move Cydney') !== -1, 'names the Saturday loss');
+    OAD._assert(html.indexOf('>Dentist appointment</button>') !== -1, 'the Friday cut opens from the notice');
+    OAD._assert(html.indexOf('>Sunday quiz</button>') !== -1, 'the affected thread opens from the notice');
+    OAD._assert(html.indexOf('CCFAM Wk09 Milestone 4') === -1, 'Thursday work is not called out');
+    OAD._assertEqual(JSON.stringify(OAD.DB.toat), JSON.stringify([{ date: '2026-11-05', threadId: 1 }]), 'the banner does not choose the TOAT');
+  } finally {
+    OAD.DB.toat = savedToat;
+  }
 });
 
-OAD.test('Capacity banner: lost days are named once, then each deadline is its own list', function () {
+OAD.test('Capacity banner: lost days are named once, and a parked task stays in its own list', function () {
   var dentist = OAD.makeThread({ title: 'Dentist appointment', status: 'open', day_impact: 'partial', next_action_date: '2026-11-06' });
   var maine = OAD.makeThread({ title: 'Maine trip to move Cydney', status: 'open', day_impact: 'full', next_action_date: '2026-11-07' });
   var cloud = OAD.makeThread({ title: 'CCFAM Wk09 Milestone 4 (due 2026-11-08)', status: 'open', deadline: '2026-11-08', next_action_date: '2026-11-05' });
@@ -7663,11 +7863,11 @@ OAD.test('Capacity banner: lost days are named once, then each deadline is its o
   var endoscopy = OAD.makeThread({ title: 'Schedule endoscopy', status: 'open', next_action_date: '2026-11-07' });
   var html = OAD.Capacity.bannerHtml([dentist, maine, cloud, panel, endoscopy], '2026-11-04');
   OAD._assertEqual(html.split('Maine trip to move Cydney').length - 1, 1, 'Saturday is named once');
-  OAD._assertEqual(html.split('Dentist appointment').length - 1, 1, 'Friday is named once');
-  OAD._assert(html.indexOf('<h3>Due Sunday 11/8</h3>') !== -1, 'Sunday deadline is a heading');
-  OAD._assert(html.indexOf('<h3>Due Tuesday 11/10</h3>') !== -1, 'Tuesday deadline is a heading');
+  OAD._assertEqual(html.split('Dentist appointment').length - 1, 0, 'Friday is not named when nobody is parked on it and clear days remain');
+  OAD._assert(html.indexOf('<h3>Due Sunday 11/8</h3>') === -1, 'two clear days do not get a Sunday heading');
+  OAD._assert(html.indexOf('<h3>Due Tuesday 11/10</h3>') === -1, 'a later deadline with clear days does not get a heading');
   OAD._assert(html.indexOf('(due 2026-11-08)') === -1, 'the due date is not repeated on the row');
-  OAD._assert(html.indexOf('>CCFAM Wk09 Milestone 4</button>') !== -1, 'the row keeps the short title');
+  OAD._assert(html.indexOf('CCFAM Wk09 Milestone 4') === -1, 'work that still has a clear day is not listed');
   OAD._assert(html.indexOf('Still on a lost day') !== -1, 'a task parked on Saturday is its own section');
   OAD._assert(html.indexOf('Schedule endoscopy') !== -1, 'endoscopy is listed');
   OAD._assert(html.indexOf('<p>Hey') === -1, 'the recommendation is not one paragraph');
@@ -7690,21 +7890,52 @@ OAD.test('Capacity: a normal Saturday task is not a lost day, and a habit on a l
   OAD._assertEqual(tweaks.onLostDays[0].title, 'SSI paperwork', 'the habit is not a task to move');
 });
 
-OAD.test('Capacity: surgery and the move leave Wednesday 11/11 early enough, and December stays quiet', function () {
+OAD.test('Capacity: surgery does not pull Sunday work forward while earlier clear days remain, and December stays quiet', function () {
   var surgery = OAD.makeThread({ title: 'Wisdom teeth extraction', status: 'open', day_impact: 'full', next_action_date: '2026-11-13' });
   var abby = OAD.makeThread({ title: 'Abigail move', status: 'open', day_impact: 'full', deadline: '2026-11-15' });
   var onTime = OAD.makeThread({ title: 'CCFAM Wk10', status: 'open', deadline: '2026-11-15', next_action_date: '2026-11-11' });
-  var late = OAD.makeThread({ title: 'CCFAM Wk10 Quiz', status: 'open', deadline: '2026-11-15', next_action_date: '2026-11-14' });
+  var later = OAD.makeThread({ title: 'CCFAM Wk10 Quiz', status: 'open', deadline: '2026-11-15', next_action_date: '2026-11-14' });
   var earlyEnough = OAD.Capacity.analyze([surgery, abby, onTime], '2026-11-04');
-  OAD._assertEqual(earlyEnough.clusters.length, 0, 'a Wednesday 11/11 start passes');
-  var behind = OAD.Capacity.analyze([surgery, abby, late], '2026-11-04');
-  OAD._assertEqual(behind.clusters.length, 1, 'a Saturday start is later than Thursday');
-  OAD._assertEqual(behind.clusters[0].loadDays.join(','), '2026-11-12,2026-11-14', 'clear days skip Friday surgery and Sunday');
+  OAD._assertEqual(earlyEnough.clusters.length, 0, 'earlier clear days remain, so Wednesday is not a runway');
+  var behind = OAD.Capacity.analyze([surgery, abby, later], '2026-11-04');
+  OAD._assertEqual(behind.clusters.length, 0, 'a Saturday next action is not pulled forward while clear days remain');
   var travel = OAD.makeThread({ title: 'December travel', status: 'open', day_impact: 'full', next_action_date: '2026-12-19' });
   var finalExam = OAD.makeThread({ title: 'Final exam', status: 'open', deadline: '2026-12-20', next_action_date: '2026-12-19' });
   var far = OAD.Capacity.analyze([travel, finalExam], '2026-11-04');
   OAD._assertEqual(far.clusters.length, 0, 'a December deadline is outside the 21-day banner');
   OAD._assertEqual(OAD.Capacity.relatedPairs([travel, finalExam]).length, 1, 'the graph connection is not delayed until the banner speaks');
+});
+
+OAD.test('Capacity: the Sunday school items name Wednesday, and Mail Forwarding stays on its own day', function () {
+  var thanksgiving = OAD.makeThread({ title: 'Thanksgiving (Holiday)', status: 'open', day_impact: 'full', next_action_date: '2026-11-26', deadline: '2026-11-26' });
+  var friday = OAD.makeThread({ title: 'Black Friday', status: 'open', day_impact: 'partial', next_action_date: '2026-11-27', deadline: '2026-11-27' });
+  var saturday = OAD.makeThread({ title: 'Thanksgiving Saturday', status: 'open', day_impact: 'full', next_action_date: '2026-11-28', deadline: '2026-11-28' });
+  var school = OAD.makeThread({ title: 'AISYS Wk12', status: 'open', deadline: '2026-11-29', next_action_date: '2026-11-29' });
+  var sei = OAD.makeThread({ title: 'SEI - First Day', status: 'open', day_impact: 'full', next_action_date: '2026-11-30', deadline: '2026-11-30' });
+  var mail = OAD.makeThread({ title: 'Mail Forwarding', status: 'open', deadline: '2026-12-02', next_action_date: '2026-12-02' });
+  var savedToat = OAD.DB.toat;
+  OAD.DB.toat = [{ date: '2026-11-25', threadId: 9 }];
+  try {
+    var sunday = OAD.Capacity.analyze([thanksgiving, friday, saturday, school], '2026-11-25');
+    OAD._assertEqual(sunday.clusters.length, 1, 'Sunday has one clear day left');
+    OAD._assertEqual(sunday.clusters[0].loadDays.join(','), '2026-11-25', 'that day is Wednesday');
+    OAD._assertEqual(sunday.clusters[0].late[0].title, 'AISYS Wk12', 'the school item is the affected thread');
+    var sundayHtml = OAD.Capacity.bannerHtml([thanksgiving, friday, saturday, school], '2026-11-25');
+    OAD._assert(sundayHtml.indexOf('Wednesday 11/25 is the last clear day before this deadline.') !== -1, 'names Wednesday');
+    OAD._assert(sundayHtml.indexOf('Tuesday 11/24') === -1, 'does not name Tuesday');
+    OAD._assert(sundayHtml.indexOf('Start ') === -1 && sundayHtml.indexOf('Load ') === -1, 'does not pack two desks');
+    var noneLeft = OAD.Capacity.bannerHtml([thanksgiving, friday, saturday, school], '2026-11-29');
+    OAD._assert(noneLeft.indexOf('No clear day left before this deadline.') !== -1, 'once Wednesday is over, Sunday has no clear day');
+    OAD._assert(noneLeft.indexOf('Tuesday 11/24') === -1, 'the empty window still does not name Tuesday');
+    var forwarding = OAD.Capacity.analyze([thanksgiving, friday, saturday, sei, mail], '2026-11-25');
+    OAD._assertEqual(forwarding.clusters.length, 0, 'Mail Forwarding still has clear days, so it stays put');
+    var forwardingHtml = OAD.Capacity.bannerHtml([thanksgiving, friday, saturday, sei, mail], '2026-11-25');
+    OAD._assert(forwardingHtml.indexOf('Mail Forwarding') === -1, 'the banner does not pull Mail Forwarding onto an earlier day');
+    OAD._assertEqual(mail.next_action_date, '2026-12-02', 'the thread stays on December 2');
+    OAD._assertEqual(JSON.stringify(OAD.DB.toat), JSON.stringify([{ date: '2026-11-25', threadId: 9 }]), 'naming Wednesday does not set the TOAT');
+  } finally {
+    OAD.DB.toat = savedToat;
+  }
 });
 
 OAD.test('ADE-004: a lost day relates to the deliverables in its window, does not block, and does not move pressure', function () {
@@ -7790,8 +8021,8 @@ OAD.test('day_impact round-trips through makeThread, import, export, and the imp
     var html = OAD.Capacity.bannerHtml([
       OAD.makeThread({ title: 'Dentist appointment', status: 'open', day_impact: 'partial', next_action_date: '2026-11-06' }),
       OAD.makeThread({ title: 'Maine <trip>', status: 'open', day_impact: 'full', next_action_date: '2026-11-07' }),
-      OAD.makeThread({ title: 'Cloud lab', status: 'open', deadline: '2026-11-08', next_action_date: '2026-11-05' })
-    ], '2026-11-04');
+      OAD.makeThread({ title: 'Cloud lab', status: 'open', deadline: '2026-11-08', next_action_date: '2026-11-08' })
+    ], '2026-11-05');
     OAD._assert(html.indexOf('capacity-banner') !== -1, 'banner markup is present');
     OAD._assert(html.indexOf('<trip>') === -1, 'thread titles are escaped');
   } finally {
@@ -7880,7 +8111,7 @@ OAD.test('Day brief: a described loop becomes two appointments, measured miles, 
     OAD._assert(banner.indexOf('110 miles') !== -1, 'the banner uses the measured miles');
     OAD._assert(banner.indexOf('VPC lab') !== -1, 'a lab left on Monday is still the mistake');
     OAD._assert(banner.indexOf('Follow up with M&amp;T') === -1, 'a call on Monday is not scolded');
-    OAD._assert(banner.indexOf('Thursday 11/12') !== -1, 'Sunday work still loads Thursday, not Monday');
+    OAD._assert(banner.indexOf('Thursday 11/12') === -1, 'clear days remain, so Sunday work is not moved onto Thursday');
     var again = await OAD.DayBrief.propose('same appointments', {
       today: '2026-11-04',
       threads: OAD.DB.threads,
@@ -7997,5 +8228,224 @@ OAD.test('Day brief uses whichever AI provider is selected', async function () {
       if (stored[key] == null) localStorage.removeItem(key);
       else localStorage.setItem(key, stored[key]);
     });
+  }
+});
+
+OAD.test('a contact conversation is one open thread, and a complete state closes it', async function () {
+  var origThreads = OAD.DB.threads;
+  var origRows = OAD.Crm._poolRows;
+  var origPersist = OAD._DB_PERSIST;
+  OAD.DB.threads = [];
+  OAD._DB_PERSIST = false;
+  OAD.Crm._poolRows = [{
+    uuid: 'contact-timmy',
+    first_name: 'Timmy',
+    last_name: 'McGee',
+    company: 'Acme',
+    position: 'Founder',
+    state: null
+  }];
+  try {
+    var first = await OAD.Crm.startConversation('contact-timmy');
+    OAD._assert(first.ok, 'the first conversation starts');
+    OAD._assertEqual(first.thread.thread_kind, 'contact');
+    OAD._assertEqual(first.thread.metadata.contact_uuid, 'contact-timmy');
+    OAD._assertEqual(first.thread.notes, 'Founder at Acme');
+    OAD._assertEqual(OAD.Crm.rowByUuid('contact-timmy').state, 'New');
+    var second = await OAD.Crm.startConversation('contact-timmy');
+    OAD._assertEqual(second.reason, 'open');
+    OAD._assertEqual(OAD.DB.threads.filter(function (t) { return t.status !== 'closed'; }).length, 1, 'a second call does not open another thread');
+
+    var warnings = OAD.TemporalStatus.dataHygieneWarnings(first.thread, new Date(), first.thread.owner_id);
+    OAD._assert(!warnings.some(function (w) { return w.rule === 'no_dates_set'; }), 'a dateless contact thread is not a hygiene warning');
+
+    await OAD.Crm.setContactState('contact-timmy', 'Closed/Not Now');
+    OAD._assertEqual(OAD.getThread(first.thread.id).status, 'closed');
+    OAD._assertEqual(OAD.Crm.rowByUuid('contact-timmy').state, 'Closed/Not Now');
+
+    OAD.Crm.rowByUuid('contact-timmy').company = 'New Co';
+    var again = await OAD.Crm.startConversation('contact-timmy');
+    OAD._assert(again.ok, 'a finished contact can start a new conversation');
+    OAD._assert(again.thread.uuid !== first.thread.uuid, 'the new conversation is a new thread');
+    OAD._assertEqual(OAD.getThread(first.thread.id).status, 'closed', 'the old conversation stays closed');
+    OAD._assertEqual(OAD.Crm.rowByUuid('contact-timmy').state, 'New');
+  } finally {
+    OAD.DB.threads = origThreads;
+    OAD.Crm._poolRows = origRows;
+    OAD._DB_PERSIST = origPersist;
+  }
+});
+
+OAD.test('the contact board places each state in its lane and leaves an empty state off', function () {
+  var html = OAD.Crm.renderBoard([
+    { uuid: 'a', first_name: 'Ann', last_name: 'New', state: 'New' },
+    { uuid: 'b', first_name: 'Bea', last_name: 'Chase', state: 'Chasing' },
+    { uuid: 'c', first_name: 'Cal', last_name: 'Talk', state: 'Engaged' },
+    { uuid: 'd', first_name: 'Dee', last_name: 'First', state: 'Initial Contact' },
+    { uuid: 'e', first_name: 'Eve', last_name: 'Crm', state: 'Closed/CRM' },
+    { uuid: 'f', first_name: 'Fay', last_name: 'Later', state: 'Closed/Not Now' },
+    { uuid: 'g', first_name: 'Gus', last_name: 'Pool', state: null }
+  ]);
+  var n = html.indexOf('data-lane="new"');
+  var w = html.indexOf('data-lane="working"');
+  var c = html.indexOf('data-lane="complete"');
+  OAD._assert(n !== -1 && w > n && c > w, 'three lanes in order');
+  OAD._assert(html.slice(n, w).indexOf('>Ann<') !== -1 || html.slice(n, w).indexOf('Ann New') !== -1, 'New lane holds New');
+  OAD._assert(html.slice(n, w).indexOf('Ann') !== -1, 'New is in the New lane');
+  OAD._assert(html.slice(w, c).indexOf('Bea') !== -1 && html.slice(w, c).indexOf('Cal') !== -1 && html.slice(w, c).indexOf('Dee') !== -1, 'Working holds Initial Contact, Chasing, and Engaged');
+  OAD._assert(html.slice(c).indexOf('Eve') !== -1 && html.slice(c).indexOf('Fay') !== -1, 'Complete holds both closed labels');
+  OAD._assert(html.indexOf('Gus') === -1, 'a contact with no state is not on the board');
+});
+
+OAD.test('generate builds December weekdays and leaves holidays as their own days', function () {
+  var orig = OAD.DB.threads;
+  var origPersist = OAD._DB_PERSIST;
+  OAD.DB.threads = [];
+  OAD._DB_PERSIST = false;
+  try {
+    OAD._assertEqual(OAD._dayImpact('normal'), 'normal', 'normal is a stored day impact');
+    OAD._assertEqual(OAD._dayImpact(''), '', 'blank stays blank');
+    OAD._assertEqual(OAD._dayImpact('nope'), '', 'an unknown day impact stays blank');
+    OAD._assertEqual(OAD.makeThread({ title: 'Plain' }).day_impact, '', 'an existing blank thread stays blank');
+    OAD._assertEqual(OAD.makeThread({ day_impact: 'normal' }).day_impact, 'normal', 'makeThread keeps a normal work day');
+    OAD._assert(!OAD.Capacity._isLostImpact('normal'), 'a normal work day is not a lost day');
+    OAD._assert(OAD.Capacity._isLostImpact('full'), 'the whole day gone is still lost');
+
+    var rule = OAD.Schedule.ruleFromDays([1, 2, 3, 4, 5]);
+    var dates = OAD.Schedule.dates(rule, '2026-12-01', '2026-12-31');
+    OAD._assertEqual(dates.length, 23, 'December 2026 has 23 weekdays');
+    var kept = dates.filter(function (d) { return d !== '2026-12-24' && d !== '2026-12-25'; });
+    OAD._assertEqual(kept.length, 21, 'removing December 24 and 25 leaves 21');
+
+    var template = OAD.addThread(OAD.makeThread({
+      title: 'Office',
+      life_area: 'Career',
+      status: 'open',
+      repeat: rule,
+      days_of_week: rule.days_of_week.slice()
+    }));
+    OAD.Repeat.ensure(template);
+    OAD._assertEqual(template.thread_kind, null, 'the template stays an ordinary thread');
+    OAD._assertEqual(template.next_due, null, 'Repeat.ensure does not set next_due');
+
+    var exceptions = [
+      { date: '2026-12-24', title: 'Christmas Eve' },
+      { date: '2026-12-25', title: 'Christmas' }
+    ];
+    var result = OAD.Schedule.generate(template, '2026-12-01', '2026-12-31', exceptions);
+    OAD._assertEqual(result.work.length, 21, '21 work days are created');
+    OAD._assertEqual(result.holidays.length, 2, '2 holidays are created');
+    OAD._assert(result.work.indexOf('2026-12-24') === -1 && result.work.indexOf('2026-12-25') === -1, 'the holidays are not also work days');
+    var children = OAD.DB.threads.filter(function (t) { return t.parent_uuid === template.uuid; });
+    OAD._assertEqual(children.length, 21, 'work days are children of the template');
+    children.forEach(function (child) {
+      OAD._assertEqual(child.day_impact, 'normal', 'a work day is a normal work day');
+      OAD._assertEqual(child.title, OAD.Schedule.dayTitle('Office', child.next_action_date), 'a work day is named for its date');
+      OAD._assert(child.title !== 'Office', 'a work day is not a copy of the template title');
+      OAD._assertEqual(child.deadline, null, 'a work day has no deadline of its own');
+      OAD._assertEqual(child.repeat, null, 'a work day does not repeat on its own');
+      OAD._assertEqual(child.metadata.generated_from, template.uuid);
+      OAD._assertEqual(child.metadata.generated_date, child.next_action_date);
+    });
+    var holidays = OAD.DB.threads.filter(function (t) { return t.day_impact === 'full'; });
+    OAD._assertEqual(holidays.length, 2, 'two holiday threads');
+    holidays.forEach(function (holiday) {
+      OAD._assertEqual(holiday.parent_uuid, null, 'a holiday is not a child');
+      OAD._assert(holiday.title === 'Christmas Eve' || holiday.title === 'Christmas', 'the holiday keeps the title you typed');
+      OAD._assertEqual(holiday.metadata.generated_from, template.uuid);
+    });
+
+    var again = OAD.Schedule.generate(template, '2026-12-01', '2026-12-31', exceptions);
+    OAD._assertEqual(again.created.length, 0, 'running generate again adds nothing');
+    OAD._assertEqual(OAD.DB.threads.length, 24, 'the template, 21 work days, and 2 holidays');
+
+    children[0].title = 'Office edited';
+    var eve = holidays.filter(function (h) { return h.next_action_date === '2026-12-24'; })[0];
+    var third = OAD.Schedule.generate(template, '2026-12-01', '2026-12-31', [
+      { date: '2026-12-24', title: 'Changed' },
+      { date: '2026-12-25', title: 'Christmas' }
+    ]);
+    OAD._assertEqual(third.created.length, 0, 'a second generate does not replace an edit');
+    OAD._assertEqual(children[0].title, 'Office edited');
+    OAD._assertEqual(eve.title, 'Christmas Eve');
+    OAD._assertEqual(OAD._che010_duplicateTitles(OAD.DB.threads).length, 0, 'the generated month is not a pile of duplicate titles');
+    var unrelated = OAD._che010_duplicateTitles([
+      OAD.makeThread({ title: 'Report SSI', status: 'open' }),
+      OAD.makeThread({ title: 'Report SSI', status: 'open' })
+    ]);
+    OAD._assertEqual(unrelated.length, 1, 'an unrelated copy is still a duplicate');
+    var staleParent = { uuid: 'sched-1', title: 'SEI - December', status: 'open', metadata: {} };
+    var staleDay = {
+      uuid: 'sched-day', title: 'SEI - December', status: 'open', day_impact: 'normal',
+      metadata: { generated_from: 'sched-1', generated_date: '2026-12-01' }, evolution_log: []
+    };
+    var staleEdit = {
+      uuid: 'sched-edit', title: 'SEI - December custom', status: 'open', day_impact: 'normal',
+      metadata: { generated_from: 'sched-1', generated_date: '2026-12-02' }, evolution_log: []
+    };
+    var staleHoliday = {
+      uuid: 'sched-eve', title: 'Christmas Eve', status: 'open', day_impact: 'full',
+      metadata: { generated_from: 'sched-1', generated_date: '2026-12-24' }, evolution_log: []
+    };
+    OAD._assertEqual(OAD._che010_duplicateTitles([staleParent, staleDay]).length, 0, 'a schedule and its day are not duplicates');
+    OAD.Schedule.retitleCopies([staleParent, staleDay, staleEdit, staleHoliday]);
+    OAD._assertEqual(staleDay.title, 'SEI - December — Tue 12/1', 'a copied title gains its date');
+    OAD._assertEqual(staleEdit.title, 'SEI - December custom', 'an edited day keeps its title');
+    OAD._assertEqual(staleHoliday.title, 'Christmas Eve', 'a holiday keeps the title you typed');
+    OAD._assertEqual(staleParent.title, 'SEI - December');
+
+    OAD.Repeat.ensure(template);
+    OAD._assertEqual(template.next_due, null, 'the template still has no next_due');
+    OAD._assertEqual(template.thread_kind, null);
+
+    var school = OAD.makeThread({
+      title: 'School on the train',
+      status: 'open',
+      deadline: '2026-12-24',
+      next_action_date: '2026-12-23'
+    });
+    var quiet = OAD.Capacity.analyze(OAD.DB.threads.concat([school]), '2026-12-22');
+    OAD._assertEqual(quiet.clusters.length, 0, 'work days leave more than one clear day');
+    OAD._assertEqual(OAD.Capacity.bannerHtml(OAD.DB.threads.concat([school]), '2026-12-22'), '', 'a normal work day does not occupy the banner');
+    OAD._assert(!quiet.lostDays['2026-12-23'], 'December 23 is a work day, not a lost day');
+    OAD._assert(quiet.lostDays['2026-12-24'] && quiet.lostDays['2026-12-24'].impact === 'full', 'Christmas Eve occupies the day');
+
+    var paper = OAD.makeThread({
+      title: 'Paper due after Christmas',
+      status: 'open',
+      deadline: '2026-12-26',
+      next_action_date: '2026-12-26'
+    });
+    var loud = OAD.Capacity.bannerHtml(OAD.DB.threads.concat([paper]), '2026-12-24');
+    OAD._assert(loud.indexOf('No clear day left before this deadline.') !== -1, 'the holiday occupies the banner');
+
+    var saturday = OAD.addThread(OAD.makeThread({
+      title: 'Office',
+      repeat: rule,
+      days_of_week: rule.days_of_week.slice()
+    }));
+    var sat = OAD.Schedule.generate(saturday, '2026-12-26', '2026-12-26', [
+      { date: '2026-12-26', title: 'Saturday off' }
+    ]);
+    OAD._assertEqual(sat.work.length, 0, 'Saturday is not a work day');
+    OAD._assertEqual(sat.holidays.length, 1, 'a Saturday holiday is still created');
+    OAD._assertEqual(sat.created[0].parent_uuid, null);
+    OAD._assertEqual(sat.created[0].day_impact, 'full');
+
+    var form = OAD._threadForm(template);
+    OAD._assert(form.indexOf('id="f-weekdays"') !== -1, 'the thread form has weekdays');
+    OAD._assert(form.indexOf('id="f-weekdays" class="hidden"') === -1, 'weekdays show on a thread');
+    OAD._assert(form.indexOf('>Empty, available day<') !== -1, 'blank is an empty day');
+    OAD._assert(form.indexOf('value="normal"') !== -1 && form.indexOf('>Normal work day<') !== -1, 'normal is its own option');
+    OAD._assert(form.indexOf('class="f-workday" value="1" checked') !== -1, 'Monday is checked');
+    OAD._assert(form.indexOf('class="f-workday" value="0" checked') === -1, 'Sunday is not checked');
+    OAD._assert(form.indexOf('id="f-generate"') !== -1, 'the form offers Generate');
+    var habitForm = OAD._threadForm(OAD.makeThread({ title: 'Walk', thread_kind: 'habit' }));
+    OAD._assert(habitForm.indexOf('id="f-weekdays" class="hidden"') !== -1, 'weekdays hide when kind is Habit');
+    OAD._assert(OAD._habitForm({ title: 'Walk' }, false).indexOf('f-weekdays') === -1, 'the habit editor is unchanged');
+    OAD._assert(OAD._cadenceForm(OAD.makeCadence({ title: 'Rent' })).indexOf('f-weekdays') === -1, 'the cadence editor is unchanged');
+  } finally {
+    OAD.DB.threads = orig;
+    OAD._DB_PERSIST = origPersist;
   }
 });

@@ -199,7 +199,9 @@ OAD.TemporalStatus.dataHygieneWarnings = function (thread, today, ownerId, conte
   }
 
   var kind = thread.thread_kind;
-  var datelessByDesign = kind === 'habit' || kind === 'idea' || kind === 'cadence';
+  // A contact thread is a conversation. No date is normal until a next touch is actually
+  // scheduled. The same exemption habit, idea, and cadence already have.
+  var datelessByDesign = kind === 'habit' || kind === 'idea' || kind === 'cadence' || kind === 'contact';
   if ((thread.status === 'open' || thread.status === 'waiting') && !thread.next_action_date && !thread.deadline &&
       !(context && context.hasOpenChildren) && !datelessByDesign) {
     warnings.push({

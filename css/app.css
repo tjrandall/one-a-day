@@ -972,6 +972,7 @@ button.repeat-chip { cursor: pointer; font-weight: 600; }
   display: flex;
   gap: 8px;
   flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .ds-username {
@@ -1967,3 +1968,40 @@ button.capacity-thread {
 .day-brief-changes { margin: 0 0 8px; padding-left: 18px; }
 .day-brief-changes li { margin: 2px 0; line-height: 1.35; }
 .day-brief-status { margin-top: 8px; color: var(--text-muted); font-size: 13px; }
+
+.pool-toolbar, .pool-filters, .pool-row-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.pool-filters { margin: 12px 0; }
+.pool-search, .pool-state-filter, .contact-card-state select, #contact-state { max-width: 100%; }
+.pool-row { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.pool-row-name { font-weight: 600; }
+.pool-row-sub, .contact-card-sub { color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
+.pool-row-actions { margin-top: 6px; }
+.contact-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 12px;
+}
+.contact-lane {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 12px;
+}
+.contact-lane h3 { margin: 0 0 10px; font-size: 14px; }
+.contact-card {
+  min-width: 0;
+  margin: 0 0 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.contact-card-name { font-weight: 600; }
+.contact-card-state { display: block; margin-top: 6px; font-size: 12px; color: var(--text-muted); }
+.contact-card-state select { display: block; width: 100%; margin-top: 4px; }
+@media (max-width: 800px) {
+  .contact-board { grid-template-columns: minmax(0, 1fr); }
+}

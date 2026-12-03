@@ -556,10 +556,12 @@ OAD.makeThread = function (overrides) {
     contingency_escalation: '',
     deadline: null,
     deadline_time: null, // optional 'HH:MM' (24h) — null means date-only, no specific time
-    // '' | 'partial' | 'full' | 'windshield'. The day this thread occupies
-    // (next action, or the deadline when next action is empty) is lost desk
-    // time. windshield still allows calls. OAD.Capacity reads it. Pressure
-    // does not. ADE-004 relates that day to the week's deliverables.
+    // '' is an empty, available day. 'normal' is a normal work day: a
+    // scheduled thread that does not mark the calendar day gone.
+    // 'partial' | 'full' | 'windshield' occupy the day (next action, or the
+    // deadline when next action is empty). windshield still allows calls.
+    // OAD.Capacity treats only those three as lost. Pressure does not follow
+    // any of them.
     day_impact: '',
     // Measured loop for a windshield day, copied onto each appointment from
     // that day brief. Null unless a route lookup produced them.
@@ -644,9 +646,9 @@ OAD.makeThread = function (overrides) {
   return thread;
 };
 
-// Day impact is a closed set. Anything else is a normal day.
+// Day impact is a closed set. Blank is an empty, available day.
 OAD._dayImpact = function (value) {
-  return (value === 'full' || value === 'partial' || value === 'windshield') ? value : '';
+  return (value === 'normal' || value === 'full' || value === 'partial' || value === 'windshield') ? value : '';
 };
 
 OAD._dayFit = function (value) {
@@ -1156,25 +1158,44 @@ OAD.applyImport = async function (results, confirmedUpdates, confirmedDeleteIds)
   };
 };
 
+// A bollard is a parent with at least one non-closed child. The actionable work lives on
+// those children, so the parent is not a TOAT candidate. OAD.Bulk._openChildren is the same
+// helper the bollard rule already uses (status !== 'closed'). A parent whose children are all
+// closed is not a bollard and stays eligible when it is otherwise stalled.
+OAD._toatIsBollard = function (t) {
+  if (!t || !t.uuid) return false;
+  if (OAD.Bulk && typeof OAD.Bulk._openChildren === 'function') {
+    return OAD.Bulk._openChildren(t).length > 0;
+  }
+  return (OAD.DB.threads || []).some(function (child) {
+    return child.parent_uuid === t.uuid && child.status !== 'closed';
+  });
+};
+
+// Open or waiting, stalled, and not a bollard. isStalled already excludes
+// waiting+user_action_complete ("ball in their court"), so the sticky recheck and the fresh
+// tier filters agree — including after a thread becomes a bollard mid-day.
+OAD._toatEligible = function (t, now) {
+  if (!t || (t.status !== 'open' && t.status !== 'waiting')) return false;
+  if (OAD._toatIsBollard(t)) return false;
+  return OAD.TemporalStatus.isStalled(t, now || new Date());
+};
+
 // Migrated to OAD.TemporalStatus.isStalled (js/threadTemporalStatus.js) per
 // ticket-flowqueue-temporal-and-schema.md Phase 1 — isStalled already bakes in the
 // waiting+user_action_complete ("ball in their court") exclusion that tier 3's selection filter
 // applied inline but isFriction's "is my already-picked sticky TOAT still valid" recheck below
 // did NOT, a real pre-existing inconsistency between the two (a thread that became ball-in-court
 // mid-day could incorrectly stay "sticky" as TOAT). Both now agree, closing that gap.
+// Bollards are excluded on both the sticky recheck and the fresh selection (OAD._toatEligible).
 OAD.getDailyToat = function () {
   const todayStr = OAD.todayStr();
   OAD.DB.toat = OAD.DB.toat || [];
 
-  function isFriction(t) {
-    if (!t || t.status !== 'open' && t.status !== 'waiting') return false;
-    return OAD.TemporalStatus.isStalled(t, new Date());
-  }
-
   const todayEntry = OAD.DB.toat.find(e => e.date === todayStr);
   if (todayEntry) {
     const t = OAD.getThread(todayEntry.threadId);
-    if (t && isFriction(t)) {
+    if (t && OAD._toatEligible(t, new Date())) {
       const allVisible = OAD.getVisibleThreads() || [];
       if (allVisible.some(vt => vt.id === t.id)) {
         return t;
@@ -1186,10 +1207,10 @@ OAD.getDailyToat = function () {
   const now = new Date();
 
   const overdueWaiting = allThreads.filter(t => {
-    return t.status === 'waiting' && OAD.TemporalStatus.isStalled(t, now);
+    return t.status === 'waiting' && OAD._toatEligible(t, now);
   });
   const overdueOpen = allThreads.filter(t => {
-    return t.status === 'open' && OAD.TemporalStatus.isStalled(t, now);
+    return t.status === 'open' && OAD._toatEligible(t, now);
   });
 
   let selected = null;
@@ -1372,9 +1393,9 @@ OAD._toatDiagnostic = function () {
   var allThreads = OAD.getVisibleThreads() || [];
   var winner = OAD.getDailyToat();
 
-  var tier2 = allThreads.filter(function (t) { return t.status === 'open' && OAD.TemporalStatus.isStalled(t, now); })
+  var tier2 = allThreads.filter(function (t) { return t.status === 'open' && OAD._toatEligible(t, now); })
     .slice().sort(function (a, b) { return a.id - b.id; });
-  var tier3 = allThreads.filter(function (t) { return t.status === 'waiting' && OAD.TemporalStatus.isStalled(t, now); })
+  var tier3 = allThreads.filter(function (t) { return t.status === 'waiting' && OAD._toatEligible(t, now); })
     .slice().sort(function (a, b) { return a.id - b.id; });
 
   function toCandidate(t, tier, rank) {
@@ -1737,6 +1758,9 @@ OAD._normalizeDB = function () {
       if (!c.uuid) c.uuid = OAD._generateUUID();
     });
   });
+  // Generated work days used to copy the template title. That is one schedule,
+  // and CHE-010 reported every pair as a duplicate. The date belongs in the title.
+  if (OAD.Schedule && OAD.Schedule.retitleCopies) OAD.Schedule.retitleCopies(OAD.DB.threads);
 };
 
 // For threads where the closing condition IS the action (closing_condition_type === 'action'),
